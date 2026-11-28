@@ -169,17 +169,21 @@ final class Helper {
 
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
-            // The system turned the tap off, so everything pressed while it
-            // was off went unseen. Forgetting what is held matters: a modifier
-            // it still believes down reads the next press as a release.
-            resetInputState()
-            debug("tap disabled by the system; state cleared and tap re-enabled")
+            // The system turned the tap off, so every press made while it was
+            // off went unseen. Take the modifiers from the keyboard's flags
+            // instead of clearing them: a modifier still held must not read as
+            // a new press when it comes up.
+            lastSolo = []
+            syncModifiers(modsIn(CGEventSource.flagsState(.combinedSessionState)),
+                          now: CACurrentMediaTime(), fromFlagsEvent: false)
+            swallowed = swallowed.filter { CGEventSource.keyState(.combinedSessionState, key: $0) }
+            debug("tap disabled by the system; state synced and tap re-enabled")
             if let activeTap {
                 CGEvent.tapEnable(tap: activeTap, enable: true)
             }
             return Unmanaged.passUnretained(event)
         case .flagsChanged:
-            handleFlagsChanged(code: code)
+            handleFlagsChanged(flags: event.flags)
             // Modifiers always pass through: swallowing one makes the system
             // believe it was never pressed, and every shortcut that uses it
             // breaks system-wide.
@@ -205,48 +209,73 @@ final class Helper {
         }
     }
 
-    func resetInputState() {
-        held.removeAll()
-        swallowed.removeAll()
-        lastSolo = []
-        sessionActive = false
-        sessionMods.removeAll()
-        sessionClean = true
-        cancelPendingSolo()
+    // The modifier keys an event reports as down, each side its own bit. The
+    // flags word is the source of truth: inferring presses from the event
+    // stream itself makes one missed or repeated event turn every later press
+    // into a release until the helper restarts.
+    func modsIn(_ flags: CGEventFlags) -> Set<CGKeyCode> {
+        var down: Set<CGKeyCode> = []
+        for (code, name) in modifierNames {
+            if name == "fn" {
+                if flags.contains(.maskSecondaryFn) { down.insert(code) }
+                continue
+            }
+            if let bit = deviceMods[name], flags.rawValue & bit != 0 {
+                down.insert(code)
+            }
+        }
+        return down
     }
 
-    func handleFlagsChanged(code: CGKeyCode) {
-        guard let modName = modifierNames[code] else { return }
-        let now = CACurrentMediaTime()
+    func modifierNameSet(_ codes: Set<CGKeyCode>) -> Set<String> {
+        Set(codes.compactMap { modifierNames[$0] })
+    }
 
-        if held.contains(code) {
-            held.remove(code)
-            debug("mod \(modName) up")
+    // syncModifiers makes held match the keys really down, and turns each
+    // difference into the press or release the session logic works on. A press
+    // the tap never saw still lands in held, so the next key press routes by
+    // the modifiers the user is actually holding. Such a press cannot have
+    // started a clean tap, so a session only counts as one when its whole
+    // modifier set arrived together with the event being handled.
+    func syncModifiers(_ truth: Set<CGKeyCode>, now: CFTimeInterval, fromFlagsEvent: Bool) {
+        if truth == held { return }
+        let pressed = truth.subtracting(held)
+        let released = held.subtracting(truth)
+        held = truth
 
-            // The gesture ends once every modifier is up again.
-            if sessionActive && held.isEmpty {
-                let mods = sessionMods.sorted()
-                let clean = sessionClean
-                let duration = now - sessionStartedAt
-                sessionActive = false
-                sessionClean = true
-                endSession(mods: mods, clean: clean, duration: duration,
-                           startedAt: sessionStartedAt, now: now)
+        for code in pressed.sorted() {
+            debug("mod \(modifierNames[code] ?? "?") down")
+        }
+        for code in released.sorted() {
+            debug("mod \(modifierNames[code] ?? "?") up")
+        }
+
+        if !pressed.isEmpty {
+            cancelPendingSolo()
+            if sessionActive {
+                sessionMods.formUnion(modifierNameSet(pressed))
+            } else {
+                sessionActive = true
+                sessionStartedAt = now
+                sessionMods = modifierNameSet(truth)
+                sessionClean = fromFlagsEvent && pressed == truth
             }
-            return
         }
 
-        // A press. The session starts when the first modifier goes down.
-        cancelPendingSolo()
-        if held.isEmpty {
-            sessionActive = true
-            sessionMods = []
+        // The gesture ends once every modifier is up again.
+        if !released.isEmpty, held.isEmpty, sessionActive {
+            let mods = sessionMods.sorted()
+            let clean = sessionClean
+            let duration = now - sessionStartedAt
+            sessionActive = false
             sessionClean = true
-            sessionStartedAt = now
+            endSession(mods: mods, clean: clean, duration: duration,
+                       startedAt: sessionStartedAt, now: now)
         }
-        held.insert(code)
-        sessionMods.insert(modName)
-        debug("mod \(modName) down")
+    }
+
+    func handleFlagsChanged(flags: CGEventFlags) {
+        syncModifiers(modsIn(flags), now: CACurrentMediaTime(), fromFlagsEvent: true)
     }
 
     // Called once all modifiers are up. A tap is clean, short, and on a set
@@ -305,6 +334,10 @@ final class Helper {
         if swallowed.contains(code) {
             return nil
         }
+
+        // A modifier the tap missed must still count when this press routes:
+        // the flags on the event say which ones are really down.
+        syncModifiers(modsIn(event.flags), now: CACurrentMediaTime(), fromFlagsEvent: false)
 
         // Any key ends the gesture and the chance of a second tap: this was
         // a shortcut, not a tap.
