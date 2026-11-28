@@ -198,6 +198,14 @@ func main() {
 	mygo.App.OnSecondInstance(func([]string, string) {
 		a.showWindow()
 	})
+	// An icon click in the Dock or Launchpad, and the helper's own reopen of
+	// this app, arrive as the system's reopen event rather than as a second
+	// launch: without this the window stays hidden and the click does nothing.
+	mygo.App.OnActivate(func(hasVisibleWindows bool) {
+		if !hasVisibleWindows {
+			a.showWindow()
+		}
+	})
 
 	mygo.App.WhenReady(func() {
 		a.win = mygo.NewWindow(mygo.WindowOptions{
