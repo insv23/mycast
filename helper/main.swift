@@ -467,6 +467,7 @@ final class Helper {
             if running.isActive, hasVisibleWindow(running.processIdentifier) {
                 debug("toggle \(bundleID): hide")
                 running.hide()
+                focusTopWindow(excluding: running.processIdentifier)
                 return
             }
             debug("toggle \(bundleID): reopen")
@@ -477,25 +478,55 @@ final class Helper {
         openApp(url)
     }
 
+    // onScreenWindowOwners lists the pids of the windows on screen, front to
+    // back: only windows at the normal layer, tall enough to be a window
+    // rather than a status item. Nil means the list could not be read, which
+    // callers must treat as "unknown", not as "nothing on screen".
+    func onScreenWindowOwners() -> [pid_t]? {
+        guard let list = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        else { return nil }
+
+        var owners: [pid_t] = []
+        for window in list {
+            guard let owner = window[kCGWindowOwnerPID as String] as? pid_t else { continue }
+            guard let layer = window[kCGWindowLayer as String] as? Int, layer == 0 else { continue }
+            guard let bounds = window[kCGWindowBounds as String] as? [String: CGFloat],
+                  let height = bounds["Height"], height > 1
+            else { continue }
+            owners.append(owner)
+        }
+        return owners
+    }
+
     // hasVisibleWindow tells whether the app shows anything at all: a window
     // on screen at the normal layer. An app that is frontmost with nothing
     // showing must be given a window rather than hidden, or the press looks
     // like it did nothing. Assuming a window when the list cannot be read
     // keeps the hide half of the toggle working.
     func hasVisibleWindow(_ pid: pid_t) -> Bool {
-        guard let list = CGWindowListCopyWindowInfo(
-            [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
-        else { return true }
+        guard let owners = onScreenWindowOwners() else { return true }
+        return owners.contains(pid)
+    }
 
-        for window in list {
-            guard let owner = window[kCGWindowOwnerPID as String] as? pid_t, owner == pid else { continue }
-            guard let layer = window[kCGWindowLayer as String] as? Int, layer == 0 else { continue }
-            guard let bounds = window[kCGWindowBounds as String] as? [String: CGFloat],
-                  let height = bounds["Height"], height > 1
-            else { continue }
-            return true
+    // focusTopWindow hands the keyboard to the app whose window is now the
+    // front one. Hiding an app only takes its windows off screen: the app
+    // underneath keeps its window out of the key state, so the first click
+    // there is spent activating the window instead of reaching the control
+    // under the pointer. The system's own choice of the next front app comes
+    // from its activation history and can be an app the user cannot see, so
+    // the window stack decides instead: the front app is the one that was
+    // front of the windows still showing, which is the app the user was in
+    // before. This app is skipped because it is the settings window of this
+    // launcher, not part of what the user was working in.
+    func focusTopWindow(excluding hidden: pid_t) {
+        guard let owners = onScreenWindowOwners() else { return }
+        for owner in owners where owner != hidden && owner != getppid() {
+            guard let app = NSRunningApplication(processIdentifier: owner), !app.isTerminated else { continue }
+            let activated = app.activate(options: [.activateAllWindows])
+            debug("focus \(app.localizedName ?? "?") after hiding: \(activated)")
+            return
         }
-        return false
     }
 
     func openApp(_ url: URL) {

@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.1.1] - 2026-12-01
+
+### Fixed
+
+- Hiding the front app now hands the keyboard to the app whose window is on top. The app underneath used to take over the menu bar without its window becoming the key window, so the first click there was spent activating the window instead of reaching the control.
+
 ## [0.1.0] - 2026-11-21
 
 First release.
