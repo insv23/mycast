@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.3.1] - 2026-12-11
+
+### Fixed
+
+- Synthetic key combinations now emit matching modifier `flagsChanged` press and release events even when triggered from a `Caps Lock` layer (such as `Caps Lock + I` → `Ctrl+Opt+[`) or while another layer modifier is physically held, unwinding cleanly back to the currently held physical modifiers instead of leaving extra modifiers stuck or clearing held keys.
+
 ## [0.3.0] - 2026-12-11
 
 ### Added

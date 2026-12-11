@@ -681,6 +681,24 @@ final class Helper {
         ev.post(tap: .cghidEventTap)
     }
 
+    private func physicalModifierFlags() -> CGEventFlags {
+        var flags: CGEventFlags = []
+        for code in held {
+            guard let name = modifierNames[code] else { continue }
+            switch name {
+            case "lctrl", "rctrl": flags.insert(.maskControl)
+            case "lalt", "ralt": flags.insert(.maskAlternate)
+            case "lshift", "rshift": flags.insert(.maskShift)
+            case "lcmd", "rcmd": flags.insert(.maskCommand)
+            default: continue
+            }
+            if let bit = deviceMods[name] {
+                flags.insert(CGEventFlags(rawValue: bit))
+            }
+        }
+        return flags
+    }
+
     func postKey(_ target: Action) {
         guard let name = target.key else {
             report("error", "key not found: ?")
@@ -726,10 +744,14 @@ final class Helper {
         if numericPadKeys.contains(name) {
             keyFlags.insert(.maskNumericPad)
         }
-        let wrapMods = !modSteps.isEmpty && held.isEmpty
-        if wrapMods {
-            var cur: CGEventFlags = []
-            for (modCode, stepFlag) in modSteps {
+        // Only wrap modifiers not already held physically (ignoring Caps Lock,
+        // which is remapped to F20 and not a real macOS modifier flag), and
+        // unwind back to physicalFlags so held layer keys stay intact.
+        let physicalFlags = physicalModifierFlags()
+        let extraSteps = modSteps.filter { !physicalFlags.contains($0.1) }
+        if !extraSteps.isEmpty {
+            var cur = physicalFlags
+            for (modCode, stepFlag) in extraSteps {
                 cur.insert(stepFlag)
                 postSyntheticFlagsChanged(keyCode: modCode, flags: cur)
             }
@@ -740,11 +762,13 @@ final class Helper {
             event.setIntegerValueField(.eventSourceUserData, value: Helper.syntheticTag)
             event.post(tap: .cghidEventTap)
         }
-        if wrapMods {
-            var cur = flags
-            for (modCode, stepFlag) in modSteps.reversed() {
-                cur.subtract(stepFlag)
-                postSyntheticFlagsChanged(keyCode: modCode, flags: cur)
+        if !extraSteps.isEmpty {
+            for i in stride(from: extraSteps.count - 1, through: 0, by: -1) {
+                var cur = physicalFlags
+                for j in 0..<i {
+                    cur.insert(extraSteps[j].1)
+                }
+                postSyntheticFlagsChanged(keyCode: extraSteps[i].0, flags: cur)
             }
         }
     }
