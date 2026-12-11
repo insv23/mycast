@@ -71,8 +71,16 @@ func (s Service) Icon(bundleID string) string {
 	return s.a.icons.url(bundleID)
 }
 
-// Apps answers the installed apps, filtered by query. The window reads the
-// whole list once and filters it there, so an empty query returns everything.
+// PrewarmApps starts reading the installed apps, so the list is ready when the
+// picker opening behind it asks for it.
+func (s Service) PrewarmApps() {
+	s.a.icons.prewarm()
+}
+
+// Apps answers the installed apps, filtered by query. It reads what is
+// installed now, so an app installed since the window opened is in the answer.
+// The window filters the list again in the page, so an empty query returns
+// everything.
 func (s Service) Apps(query string) []AppInfo {
 	needle := strings.ToLower(strings.TrimSpace(query))
 	installed := s.a.icons.apps()

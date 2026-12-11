@@ -167,6 +167,8 @@ body {
   -webkit-box-orient: vertical;
 }
 .k.blocked { opacity: 0.62; }
+.k.held-mod { opacity: 0.4; border-style: dashed; cursor: default; }
+.k.held-mod:hover { border-color: var(--line); }
 .w1 { width: var(--u); }
 .w125 { width: calc(var(--u) * 1.25); }
 .w15 { width: calc(var(--u) * 1.5); }
@@ -357,7 +359,7 @@ button.mini {
 .sheet h3 { margin: 0; font-size: 15px; font-weight: 650; }
 .sheet .hint { font-size: 11.5px; color: var(--ink3); margin-top: -8px; }
 .mrow { display: flex; align-items: center; gap: 8px; }
-.mrow .side { width: 26px; font-size: 11px; color: var(--ink3); }
+.mrow .side { width: 26px; flex: none; font-size: 11px; color: var(--ink3); }
 .mrow .mset { display: flex; gap: 6px; }
 .mrow button {
   padding: 0; border: 0; background: transparent; color: var(--ink2); cursor: pointer;
@@ -367,13 +369,23 @@ button.mini {
 .mrow button .cap2 i { right: 4px; bottom: 3px; }
 .mrow button.on .cap2 { background: var(--accentSoft); color: var(--accent); }
 .mrow button.on .cap2 svg, .mrow button.on .cap2 i { color: var(--accent); }
-.kp { display: flex; flex-direction: column; gap: 2px; }
-.kpr { display: flex; gap: 2px; }
+.kp {
+  --kpg: 2px;
+  --kpu: calc((100% - 15 * var(--kpg)) / 16);
+  display: flex; flex-direction: column; gap: var(--kpg);
+}
+.kpr, .kpr0 { display: flex; gap: var(--kpg); }
+.kp .kpg { flex: none; }
 .kp button {
-  flex-basis: 0; min-width: 0; height: 22px; padding: 0; overflow: hidden;
+  flex: none; min-width: 0; height: 22px; padding: 0; overflow: hidden;
   border: 1px solid var(--line2); border-radius: 5px; background: transparent;
   color: var(--ink2); font: 8px/1 var(--mono); letter-spacing: -0.2px; cursor: pointer;
 }
+.kp .kpr0 button { width: calc(var(--kpu) * 1.125); }
+.kp .kpr0 button:first-child { width: calc(var(--kpu) * 1.5); }
+.kp .kpr.end [data-target-key="space"] { margin-left: calc((100% - var(--kpu) * 6.25) / 2); }
+.kp .kpr.end [data-target-key="left"] { margin-left: auto; }
+.kp .kpr.end [data-target-key="right"] { margin-right: calc(2 * var(--kpg)); }
 .kp button.on { background: var(--accentSoft); border-color: var(--accent); color: var(--accent); }
 .sheet .foot { display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px; }
 .sheet .foot .l { margin-right: auto; }

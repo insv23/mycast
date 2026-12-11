@@ -165,7 +165,8 @@ func modsTitle(mods []string) string {
 		"lalt": "左 Option", "ralt": "右 Option",
 		"lctrl": "左 Control", "rctrl": "右 Control",
 		"lshift": "左 Shift", "rshift": "右 Shift",
-		"fn": "fn",
+		"caps": "Caps Lock",
+		"fn":   "fn",
 	}
 	out := make([]string, 0, len(mods))
 	for _, m := range mods {
@@ -256,10 +257,7 @@ func main() {
 			}
 		}
 
-		go func() {
-			a.icons.index()
-			a.icons.warm(a.config)
-		}()
+		go a.icons.warm(a.config)
 	})
 
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {

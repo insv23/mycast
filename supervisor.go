@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -19,6 +20,7 @@ type Supervisor struct {
 
 	mu   sync.Mutex
 	cmd  *exec.Cmd
+	done chan struct{}
 	quit bool
 }
 
@@ -76,18 +78,22 @@ func (s *Supervisor) start() error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	done := make(chan struct{})
 	s.cmd = cmd
-	go s.wait(cmd)
+	s.done = done
+	go s.wait(cmd, done)
 	return nil
 }
 
-func (s *Supervisor) wait(cmd *exec.Cmd) {
+func (s *Supervisor) wait(cmd *exec.Cmd, done chan struct{}) {
 	err := cmd.Wait()
+	close(done)
 
 	s.mu.Lock()
 	stopped := s.quit
 	if s.cmd == cmd {
 		s.cmd = nil
+		s.done = nil
 	}
 	s.mu.Unlock()
 
@@ -117,9 +123,21 @@ func (s *Supervisor) running() bool {
 func (s *Supervisor) stop() {
 	s.mu.Lock()
 	cmd := s.cmd
+	done := s.done
 	s.quit = true
 	s.mu.Unlock()
-	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Kill()
+	if cmd == nil || cmd.Process == nil {
+		return
 	}
+	// Ask the helper to exit cleanly first so it can restore any HID
+	// UserKeyMapping (such as Caps Lock) before terminating.
+	_ = cmd.Process.Signal(syscall.SIGTERM)
+	if done != nil {
+		select {
+		case <-done:
+			return
+		case <-time.After(800 * time.Millisecond):
+		}
+	}
+	_ = cmd.Process.Kill()
 }

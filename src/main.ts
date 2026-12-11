@@ -46,14 +46,12 @@ const ROWS: K[][] = [
     ["y", "Y", 1], ["u", "U", 1], ["i", "I", 1], ["o", "O", 1], ["p", "P", 1],
     ["leftbracket", "[", 1], ["rightbracket", "]", 1], ["backslash", "\\", 1.5],
   ]),
-  [
-    gap(1.75),
-    ...row([
-      ["a", "A", 1], ["s", "S", 1], ["d", "D", 1], ["f", "F", 1], ["g", "G", 1],
-      ["h", "H", 1], ["j", "J", 1], ["k", "K", 1], ["l", "L", 1], ["semicolon", ";", 1],
-      ["quote", "'", 1], ["return", "return", 2.25],
-    ]),
-  ],
+  row([
+    ["caps", "caps", 1.75],
+    ["a", "A", 1], ["s", "S", 1], ["d", "D", 1], ["f", "F", 1], ["g", "G", 1],
+    ["h", "H", 1], ["j", "J", 1], ["k", "K", 1], ["l", "L", 1], ["semicolon", ";", 1],
+    ["quote", "'", 1], ["return", "return", 2.25],
+  ]),
   [
     gap(2.25),
     ...row([
@@ -72,13 +70,14 @@ const ROWS: K[][] = [
 const GLYPH: Record<string, [string, string]> = {
   lcmd: ["cmd", "L"], rcmd: ["cmd", "R"], lalt: ["alt", "L"], ralt: ["alt", "R"],
   lctrl: ["ctrl", "L"], rctrl: ["ctrl", "R"], lshift: ["shift", "L"], rshift: ["shift", "R"],
+  caps: ["", ""],
   fn: ["", ""],
 };
 
 /** 修饰键在侧栏和选择弹窗里用同一份 SVG 字形。 */
 function modCap(m: string): string {
   const [g, side] = GLYPH[m] ?? ["", ""];
-  if (!g) return `<span class="cap2 txt">fn</span>`;
+  if (!g) return `<span class="cap2 txt">${esc(m)}</span>`;
   return `<span class="cap2${side ? " side" : ""}"><svg><use href="#g-${g}"/></svg>${side ? `<i>${side}</i>` : ""}</span>`;
 }
 
@@ -93,7 +92,6 @@ const KEY_SYM: Record<string, string> = {
   lctrl: "⌃", rctrl: "⌃", lalt: "⌥", ralt: "⌥",
   lshift: "⇧", rshift: "⇧", lcmd: "⌘", rcmd: "⌘",
 };
-const TARGET_KEYS = ROWS.map((r) => r.filter((k) => !k.gap));
 
 const keyGlyph = (m: string) => KEY_SYM[m] ?? m;
 const keySide = (m: string) => (m.startsWith("r") ? "R" : "L");
@@ -130,6 +128,22 @@ function bindingFor(id: string): Action | null | undefined {
 /** The name an app is shown by, from the list Go read. */
 function appName(bundleID: string): string {
   return names.get(bundleID) ?? bundleID;
+}
+
+/**
+ * 同一个软件重装后图标会变：列表换新时把页面画着的图标重问一遍，
+ * 变了才重画。旧图留到新图到了再换，中间不闪。
+ */
+function revalidateIcons() {
+  for (const id of [...icons.keys()]) {
+    void Service.icon(id)
+      .then((url) => {
+        if (icons.get(id) === url) return;
+        icons.set(id, url);
+        render();
+      })
+      .catch(() => {});
+  }
 }
 
 function iconFor(bundleID: string): string {
@@ -239,6 +253,7 @@ function renderSheet() {
       <div class="hint">按住这组键时，这一层的键位生效</div>
       <div class="mrow"><span class="side">左</span><span class="mset">${MODS.slice(0, 4).map(chip).join("")}</span></div>
       <div class="mrow"><span class="side">右</span><span class="mset">${MODS.slice(4).map(chip).join("")}</span></div>
+      <div class="mrow"><span class="side">其他</span><span class="mset">${chip("caps")}</span></div>
       <div class="foot">
         <button class="btn" data-act="cancel-add">取消</button>
         <button class="btn pri" data-act="create-layer" ${pending.size ? "" : "disabled"}>创建</button>
@@ -262,6 +277,7 @@ function renderBoard() {
   const defPct = ((350 - 10) / 790) * 100;
   let html = `<div class="head"><b>${esc(r.title)}</b><span>${subtitle}</span></div>`;
 
+  const layerMods = new Set(r.mods ?? []);
   html += `<div class="win-wrap"><div class="kb">`;
   ROWS.forEach((keys, i) => {
     const cls = i === 0 ? "krow0" : i === ROWS.length - 1 ? "krow end" : "krow";
@@ -271,9 +287,14 @@ function renderBoard() {
         html += `<div class="kgap" style="width:calc(var(--u) * ${k.w})"></div>`;
         continue;
       }
+      const w = i === 0 ? "" : ` style="width:calc(var(--u) * ${k.w})"`;
+      if (layerMods.has(k.id)) {
+        html += `<div class="k held-mod"${w} title="当前层已按住该键；单击和双击请在下方设置">
+          <span class="kn">${esc(k.label)}</span></div>`;
+        continue;
+      }
       const face = keyFace(r.keys?.[k.id]);
       const selCls = selKey === k.id ? " sel" : "";
-      const w = i === 0 ? "" : ` style="width:calc(var(--u) * ${k.w})"`;
       html += `<div class="k ${face.cls}${selCls}" data-key="${k.id}"${w}>
         <span class="kn">${esc(k.label)}</span>${face.html}</div>`;
     }
@@ -397,8 +418,16 @@ function renderInsp() {
     html += `<div class="lab">按住这些修饰键</div>
       <div class="mrow"><span class="side">左</span><span class="mset">${MODS.slice(0, 4).map(chip).join("")}</span></div>
       <div class="mrow"><span class="side">右</span><span class="mset">${MODS.slice(4).map(chip).join("")}</span></div>
+      <div class="mrow"><span class="side">其他</span><span class="mset">${chip("caps")}</span></div>
       <div class="lab">再按这个键</div>
-      <div class="kp">${TARGET_KEYS.map((r) => `<div class="kpr">${r.map((k) => `<button data-target-key="${k.id}" class="${k.id === keyTarget ? "on" : ""}" style="flex-grow:${k.w}">${esc(/^[a-z]$/.test(k.id) ? k.id : k.label)}</button>`).join("")}</div>`).join("")}</div>`;
+      <div class="kp">${ROWS.map((r, i) => {
+        const cls = i === 0 ? "kpr0" : i === ROWS.length - 1 ? "kpr end" : "kpr";
+        return `<div class="${cls}">${r.map((k) => {
+          if (k.gap) return `<div class="kpg" style="width:calc(var(--kpu) * ${k.w})"></div>`;
+          const w = i === 0 ? "" : ` style="width:calc(var(--kpu) * ${k.w})"`;
+          return `<button data-target-key="${k.id}" class="${k.id === keyTarget ? "on" : ""}"${w}>${esc(/^[a-z]$/.test(k.id) ? k.id : k.label)}</button>`;
+        }).join("")}</div>`;
+      }).join("")}</div>`;
   }
 
   html += `<div class="acts">${act ? `<button class="btn dgr" data-act="delete">清空绑定</button>` : ""}</div>`;
@@ -514,15 +543,17 @@ async function refresh() {
 
 // ---- app picker -----------------------------------------------------------
 //
-// The whole list is read once and filtered in the page, the way Spotlight and
-// Alfred do it: an empty field is every installed app in alphabetical order,
-// typing only narrows it. One round trip, no rebuild of the field being typed
-// into.
+// The picker lists the apps installed right now and filters them in the page,
+// the way Spotlight and Alfred do it: an empty field is every installed app in
+// alphabetical order, typing only narrows it. Go reads the disk for every panel
+// that opens (prewarmed the moment a key is chosen), so an app installed while
+// MyCast runs is in the list.
 
 let pickAt = -1;
 let appsList: AppInfo[] | null = null;
-let appsPending: Promise<void> | null = null;
 let appsError = false;
+// 面板换过一次之后，旧面板的答案不能再盖住新列表。
+let appsRead = 0;
 let iconIO: IntersectionObserver | null = null;
 
 /** Prefix matches first, then the rest, each already alphabetical. */
@@ -589,19 +620,20 @@ function paintResults() {
 }
 
 async function loadApps() {
-  if (!appsList) {
-    if (!appsPending) {
-      appsPending = Service.apps("")
-        .then((list) => {
-          appsList = list.slice().sort((a, b) => a.name.localeCompare(b.name));
-          appsError = false;
-        })
-        .catch(() => {
-          appsError = true;
-          appsPending = null;
-        });
-    }
-    await appsPending.catch(() => {});
+  const read = ++appsRead;
+  // 先用上一份列表画着，读到新的再换：等待时不闪空白。
+  appsError = false;
+  paintResults();
+  try {
+    const list = await Service.apps("");
+    if (read !== appsRead) return;
+    appsList = list.slice().sort((a, b) => a.name.localeCompare(b.name));
+    appsError = false;
+    revalidateIcons();
+  } catch {
+    if (read !== appsRead) return;
+    // 读失败时留着上一份列表，它比空列表有用。
+    if (!appsList) appsError = true;
   }
   paintResults();
 }
@@ -609,6 +641,8 @@ async function loadApps() {
 function chooseApp(a: AppInfo) {
   pickAt = -1;
   if (!selKey) return;
+  // 名字和图标都先从这份列表里取，不必等 Go 再回答一次。
+  names.set(a.id, a.name);
   void queueWrite(sel, selKey, "app", a.id);
   resetMarkToNone();
 }
@@ -627,6 +661,8 @@ function chooseKey(id: string) {
   markDirty = false;
   resetKeyDraft(act ?? undefined);
   pickAt = -1;
+  // 面板马上要打开，先让 Go 去读一次已装的软件，列表不用等它。
+  void Service.prewarmApps();
   render();
 }
 

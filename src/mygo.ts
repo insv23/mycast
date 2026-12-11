@@ -53,8 +53,10 @@ export const Service = {
    */
   addLayer: bind<[string[]], string>("Service.AddLayer", (mods: string[]) => [mods]),
   /**
-   * Apps answers the installed apps, filtered by query. The window reads the
-   * whole list once and filters it there, so an empty query returns everything.
+   * Apps answers the installed apps, filtered by query. It reads what is
+   * installed now, so an app installed since the window opened is in the answer.
+   * The window filters the list again in the page, so an empty query returns
+   * everything.
    */
   apps: bind<[string], AppInfo[]>("Service.Apps", (query: string) => [query]),
   /** ClearOnDoubleTap leaves the gesture unbound. */
@@ -79,6 +81,11 @@ export const Service = {
   moveTo: bind<[string, number], void>("Service.MoveTo", (id: string, to: number) => [id, to]),
   /** Name is the name the system shows for an app. */
   name: bind<[string], string>("Service.Name", (bundleID: string) => [bundleID]),
+  /**
+   * PrewarmApps starts reading the installed apps, so the list is ready when the
+   * picker opening behind it asks for it.
+   */
+  prewarmApps: bind<[], void>("Service.PrewarmApps", () => []),
   /** Reload reads the file again, for an edit made outside the window. */
   reload: bind<[], void>("Service.Reload", () => []),
   /** RemoveItem deletes a layer or a divider, whatever its bindings. */

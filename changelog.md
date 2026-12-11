@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.2.0] - 2026-12-11
+
+### Added
+
+- Caps Lock as a layer modifier: create a standalone Caps Lock layer or combine Caps Lock with left/right Control, Option, Shift, and Command, with full single-tap and double-tap gesture support.
+- Caps Lock as a bindable key and key-action target: assign actions to Caps Lock on other layers, or map any key or gesture (such as tapping Left Command) to trigger a native Caps Lock tap (switching input sources when macOS's Caps Lock language switch is enabled, or toggling Caps Lock otherwise).
+- Graceful helper shutdown on quit so temporary HID Caps Lock remapping is restored automatically.
+
+### Changed
+
+- The installed-app picker now rescans disk on demand (with prewarming when selecting a key) and revalidates cached app icons by bundle modification time, so newly installed or reinstalled apps update without restarting MyCast.
+- The key-action mini keyboard in the inspector now preserves physical key spacing and gaps for omitted modifier keys instead of stretching rows into a solid rectangle.
+
+### Fixed
+
+- Function keys and arrow keys no longer trigger a false `fn` modifier state from macOS's implicit `maskSecondaryFn` flag.
+
 ## [0.1.1] - 2026-12-01
 
 ### Fixed
