@@ -2,6 +2,31 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.3.0] - 2026-12-11
+
+### Added
+
+- Extended and media target keys: added four new groups to the target key picker—extended function keys (`F13`–`F19`), navigation/editing keys (`Forward Delete ⌦`, `Home`, `End`, `Page Up`, `Page Down`, `Help`), media and system controls (Play/Pause, Previous, Next, Mute, Volume -/+, Brightness -/+, rendered with monochrome SVG icons and posted via native `NX_SYSDEFINED` events), and the full numpad (`KP0`–`KP9`, operators, and keypad Enter).
+- Universal key remarks: every key and single/double-tap slot (Default, App, Key, or Block) can now carry a remark. Remarks take display priority on keycaps, survive action changes or resets, and can be used standalone in Default mode to annotate shortcuts owned by other apps.
+- Custom themed tooltips: replaced native browser `title` popups across the entire UI with custom light/dark-aware floating tooltips.
+
+### Changed
+
+- Cleaner `Caps Lock` boundaries:
+  - Moved the internal HID proxy for physical `Caps Lock` from `F18` to `F20`, freeing `F13`–`F19` for user bindings.
+  - Restricted `Caps Lock` to layer creation only, removing it from the main board and target key picker, and dropped the implicit input-source switching emulation on `Caps Lock` output.
+  - Empty or remark-only `Caps Lock` layers no longer remap physical `Caps Lock`; selecting `Caps Lock` when creating a layer now shows an inline notice with explicit "Discard / Continue" confirmation.
+- Refactored inspector and UI copy:
+  - Reorganized action tabs into `Default | App | Key | Block` with a clear "Current behavior" summary card and one-click reset back to Default (preserving remarks).
+  - Polished UI copy across the app, removing technical jargon and distinguishing single-modifier vs. multi-modifier tap descriptions.
+  - Replaced the double-tap slider's center tick mark with a fixed-slot `↺` reset button (fades in when away from the default `350 ms` without layout shift) and double-click-to-reset on the value label.
+
+### Fixed
+
+- Synthetic `F1`–`F19` and navigation keys now include macOS's implicit `maskSecondaryFn` flag, and numpad keys include `maskNumericPad`, allowing mapped function keys like `F19` to trigger macOS System Shortcuts natively without system alert beeps.
+- Synthetic key combinations emitted on release gestures now wrap `keyDown`/`keyUp` with matching modifier `flagsChanged` press and release events, preventing macOS's input switcher HUD from getting stuck open.
+- Punctuation, arrow, and special keys now render as concise glyphs (`[`, `]`, `←`, `Esc`, `↵`, etc.) on keycaps and in the inspector instead of truncating long internal key names like `LEFTBRACKET`.
+
 ## [0.2.0] - 2026-12-11
 
 ### Added

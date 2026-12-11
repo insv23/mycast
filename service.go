@@ -99,7 +99,7 @@ func (s Service) Name(bundleID string) string {
 	return s.a.icons.name(bundleID)
 }
 
-// SetBinding points one key at one action.
+// SetBinding points one key at one action, preserving any existing remark text.
 func (s Service) SetBinding(layerID, key, kind, value string) {
 	a := s.a
 	idx := a.indexOf(layerID)
@@ -113,8 +113,119 @@ func (s Service) SetBinding(layerID, key, kind, value string) {
 	if a.config.Items[idx].Keys == nil {
 		a.config.Items[idx].Keys = map[string]Action{}
 	}
+	if prev, exists := a.config.Items[idx].Keys[key]; exists && act.Text == "" && prev.Text != "" {
+		act.Text = prev.Text
+	}
 	a.config.Items[idx].Keys[key] = act
 	a.save()
+}
+
+// SetNote updates the remark text on any key or gesture (@single / @double).
+// When the slot already holds an app, key, or block action, the remark attaches
+// to it; when empty, a non-empty remark creates a pass-through note action.
+func (s Service) SetNote(layerID, key, text string) {
+	a := s.a
+	idx := a.indexOf(layerID)
+	if idx < 0 {
+		return
+	}
+	trimmed := strings.TrimSpace(text)
+	it := &a.config.Items[idx]
+	updateSlot := func(cur *Action, set func(*Action)) {
+		if cur == nil {
+			if trimmed == "" {
+				return
+			}
+			act := Action{Type: "note", Text: trimmed}
+			set(&act)
+			a.save()
+			return
+		}
+		if cur.Type == "note" {
+			if trimmed == "" {
+				set(nil)
+			} else {
+				act := *cur
+				act.Text = trimmed
+				set(&act)
+			}
+			a.save()
+			return
+		}
+		act := *cur
+		act.Text = trimmed
+		set(&act)
+		a.save()
+	}
+
+	switch key {
+	case "@single":
+		updateSlot(it.OnRelease, func(next *Action) { it.OnRelease = next })
+	case "@double":
+		updateSlot(it.OnDoubleTap, func(next *Action) { it.OnDoubleTap = next })
+	default:
+		var cur *Action
+		if it.Keys != nil {
+			if prev, ok := it.Keys[key]; ok {
+				copyPrev := prev
+				cur = &copyPrev
+			}
+		}
+		updateSlot(cur, func(next *Action) {
+			if next == nil {
+				delete(it.Keys, key)
+				return
+			}
+			if it.Keys == nil {
+				it.Keys = map[string]Action{}
+			}
+			it.Keys[key] = *next
+		})
+	}
+}
+
+// ResetAction clears an app, key, or block action on a key or gesture,
+// returning it to default pass-through while preserving any remark as a note.
+func (s Service) ResetAction(layerID, key string) {
+	a := s.a
+	idx := a.indexOf(layerID)
+	if idx < 0 {
+		return
+	}
+	it := &a.config.Items[idx]
+	reset := func(cur *Action, set func(*Action)) {
+		if cur == nil || cur.Type == "note" {
+			return
+		}
+		if strings.TrimSpace(cur.Text) != "" {
+			act := Action{Type: "note", Text: strings.TrimSpace(cur.Text)}
+			set(&act)
+		} else {
+			set(nil)
+		}
+		a.save()
+	}
+	switch key {
+	case "@single":
+		reset(it.OnRelease, func(next *Action) { it.OnRelease = next })
+	case "@double":
+		reset(it.OnDoubleTap, func(next *Action) { it.OnDoubleTap = next })
+	default:
+		if it.Keys == nil {
+			return
+		}
+		prev, ok := it.Keys[key]
+		if !ok {
+			return
+		}
+		reset(&prev, func(next *Action) {
+			if next == nil {
+				delete(it.Keys, key)
+			} else {
+				it.Keys[key] = *next
+			}
+		})
+	}
 }
 
 // makeAction builds the action a pick describes.
@@ -143,7 +254,7 @@ func parseKeyAction(value string) ([]string, string, bool) {
 		return nil, "", false
 	}
 	key := parts[len(parts)-1]
-	if key == "" {
+	if key == "" || key == "caps" {
 		return nil, "", false
 	}
 	var mods []string
@@ -196,6 +307,9 @@ func (s Service) setGesture(layerID, kind, value string, field func(*Item) **Act
 	act, ok := makeAction(kind, value)
 	if !ok {
 		return
+	}
+	if prev := *field(&a.config.Items[idx]); prev != nil && act.Text == "" && prev.Text != "" {
+		act.Text = prev.Text
 	}
 	*field(&a.config.Items[idx]) = &act
 	a.save()

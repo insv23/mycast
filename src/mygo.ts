@@ -90,13 +90,24 @@ export const Service = {
   reload: bind<[], void>("Service.Reload", () => []),
   /** RemoveItem deletes a layer or a divider, whatever its bindings. */
   removeItem: bind<[string], void>("Service.RemoveItem", (id: string) => [id]),
-  /** SetBinding points one key at one action. */
+  /**
+   * ResetAction clears an app, key, or block action on a key or gesture,
+   * returning it to default pass-through while preserving any remark as a note.
+   */
+  resetAction: bind<[string, string], void>("Service.ResetAction", (layerID: string, key: string) => [layerID, key]),
+  /** SetBinding points one key at one action, preserving any existing remark text. */
   setBinding: bind<[string, string, string, string], void>("Service.SetBinding", (layerID: string, key: string, kind: string, value: string) => [layerID, key, kind, value]),
   /**
    * SetGestureWindow sets how long the two taps of a double may be apart, in
    * milliseconds.
    */
   setGestureWindow: bind<[string, number], void>("Service.SetGestureWindow", (id: string, ms: number) => [id, ms]),
+  /**
+   * SetNote updates the remark text on any key or gesture (@single / @double).
+   * When the slot already holds an app, key, or block action, the remark attaches
+   * to it; when empty, a non-empty remark creates a pass-through note action.
+   */
+  setNote: bind<[string, string, string], void>("Service.SetNote", (layerID: string, key: string, text: string) => [layerID, key, text]),
   /** SetOnDoubleTap binds what two clean taps of the same modifiers do. */
   setOnDoubleTap: bind<[string, string, string], void>("Service.SetOnDoubleTap", (layerID: string, kind: string, value: string) => [layerID, kind, value]),
   /** SetOnRelease binds what pressing this layer's modifiers alone does. */

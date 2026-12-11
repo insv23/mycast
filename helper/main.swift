@@ -12,9 +12,6 @@
 
 import Cocoa
 import ApplicationServices
-import Carbon.HIToolbox
-import IOKit
-import IOKit.hid
 
 // MARK: - Config
 
@@ -71,12 +68,50 @@ let keyNames: [CGKeyCode: String] = [
     0x29: "semicolon", 0x2A: "backslash", 0x2B: "comma", 0x2C: "slash",
     0x2D: "n", 0x2E: "m", 0x2F: "period", 0x32: "grave",
     0x24: "return", 0x30: "tab", 0x31: "space", 0x33: "delete",
-    0x35: "escape", 0x39: "caps",
+    0x35: "escape",
     0x7A: "f1", 0x78: "f2", 0x63: "f3", 0x76: "f4", 0x60: "f5",
     0x61: "f6", 0x62: "f7", 0x64: "f8", 0x65: "f9", 0x6D: "f10",
     0x67: "f11", 0x6F: "f12",
+    0x69: "f13", 0x6B: "f14", 0x71: "f15", 0x6A: "f16",
+    0x40: "f17", 0x4F: "f18", 0x50: "f19",
+    // 0x5A (F20) is reserved internally as the HID proxy for physical Caps Lock.
     0x7E: "up", 0x7D: "down", 0x7B: "left", 0x7C: "right",
+    0x75: "forwarddelete", 0x72: "help",
     0x73: "home", 0x77: "end", 0x74: "pageup", 0x79: "pagedown",
+    0x52: "kp0", 0x53: "kp1", 0x54: "kp2", 0x55: "kp3", 0x56: "kp4",
+    0x57: "kp5", 0x58: "kp6", 0x59: "kp7", 0x5B: "kp8", 0x5C: "kp9",
+    0x41: "kpdecimal", 0x45: "kpplus", 0x4E: "kpminus",
+    0x43: "kpmultiply", 0x4B: "kpdivide", 0x51: "kpequals",
+    0x4C: "kpenter", 0x47: "kpclear",
+]
+
+// System media & brightness keys sent via NX_SYSDEFINED (subtype 8) rather than
+// plain CGKeyCode events, matching IOKit/hidsystem/ev_keymap.h NX_KEYTYPE_*.
+let mediaKeyTypes: [String: Int] = [
+    "volumeup": 0,        // NX_KEYTYPE_SOUND_UP
+    "volumedown": 1,      // NX_KEYTYPE_SOUND_DOWN
+    "brightnessup": 2,    // NX_KEYTYPE_BRIGHTNESS_UP
+    "brightnessdown": 3,  // NX_KEYTYPE_BRIGHTNESS_DOWN
+    "mute": 7,            // NX_KEYTYPE_MUTE
+    "playpause": 16,      // NX_KEYTYPE_PLAY
+    "nexttrack": 17,      // NX_KEYTYPE_NEXT
+    "prevtrack": 18,      // NX_KEYTYPE_PREVIOUS
+]
+
+// Keys that macOS's HID driver and AppKit shortcut recorder tag with
+// maskSecondaryFn (0x800000) or maskNumericPad (0x200000). Attaching the same
+// implicit flags on keyDown/keyUp lets synthetic F1-F19 and keypad keys match
+// macOS Symbolic Hotkeys and app shortcuts identically to a physical keyboard.
+let functionFlagKeys: Set<String> = [
+    "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10",
+    "f11", "f12", "f13", "f14", "f15", "f16", "f17", "f18", "f19",
+    "home", "end", "pageup", "pagedown", "forwarddelete", "help",
+]
+
+let numericPadKeys: Set<String> = [
+    "kp0", "kp1", "kp2", "kp3", "kp4", "kp5", "kp6", "kp7", "kp8", "kp9",
+    "kpdecimal", "kpplus", "kpminus", "kpmultiply", "kpdivide",
+    "kpequals", "kpenter", "kpclear",
 ]
 
 // Modifier keycodes, each side its own entry: this is what the framework's
@@ -104,11 +139,12 @@ let deviceMods: [String: UInt64] = [
 // optional CJK/Latin input switching, so a plain CGEventTap cannot observe a
 // clean press/release or suppress the system toggle while held. When any layer
 // uses Caps Lock, we temporarily remap physical Caps Lock (HID 0x700000039) to
-// unused F18 (HID 0x70000006D) via hidutil's UserKeyMapping and restore the
-// previous mapping on reload/exit.
+// unused F20 (HID 0x70000006F) via hidutil's UserKeyMapping and restore the
+// previous mapping on reload/exit. F13-F19 stay free for user bindings.
 final class CapsRemapper {
     static let capsHID: UInt64 = 0x700000039
-    static let proxyHID: UInt64 = 0x70000006D // F18
+    static let proxyHID: UInt64 = 0x70000006F       // F20
+    static let legacyProxyHID: UInt64 = 0x70000006D // F18 (from 0.2.0)
 
     private(set) var active = false
     private var syncedOnce = false
@@ -182,7 +218,9 @@ final class CapsRemapper {
                 return
             }
             if !alreadyOurs {
-                if let prior = existing.first(where: { $0.src == Self.capsHID && $0.dst != Self.proxyHID }) {
+                if let prior = existing.first(where: {
+                    $0.src == Self.capsHID && $0.dst != Self.proxyHID && $0.dst != Self.legacyProxyHID
+                }) {
                     savedPriorCapsDst = prior.dst
                 }
             }
@@ -192,13 +230,17 @@ final class CapsRemapper {
                 active = true
             }
         } else {
-            let hasOurs = existing.contains { $0.src == Self.capsHID && $0.dst == Self.proxyHID }
+            let hasOurs = existing.contains {
+                $0.src == Self.capsHID && ($0.dst == Self.proxyHID || $0.dst == Self.legacyProxyHID)
+            }
             if !hasOurs {
                 active = false
                 savedPriorCapsDst = nil
                 return
             }
-            var next = existing.filter { !($0.src == Self.capsHID && $0.dst == Self.proxyHID) }
+            var next = existing.filter {
+                !($0.src == Self.capsHID && ($0.dst == Self.proxyHID || $0.dst == Self.legacyProxyHID))
+            }
             if let prior = savedPriorCapsDst {
                 next.append((Self.capsHID, prior))
                 savedPriorCapsDst = nil
@@ -221,7 +263,7 @@ final class CapsRemapper {
 final class Helper {
     static let syntheticTag: Int64 = 0x4D794343
     static let capsCode: CGKeyCode = 0x39
-    static let capsProxyCode: CGKeyCode = 0x4F // kVK_F18
+    static let capsProxyCode: CGKeyCode = 0x5A // kVK_F20
 
     var config: Config?
     var configPath: String
@@ -231,7 +273,6 @@ final class Helper {
     var capsHeld = false
     var fnHeld = false
     let capsRemapper = CapsRemapper()
-    var lastNonASCIISourceID: String?
 
     // One gesture is one session: modifiers pressed together, nothing else,
     // then all released. Firing on release is what keeps Ctrl+Shift+K
@@ -252,7 +293,6 @@ final class Helper {
 
     init(configPath: String) {
         self.configPath = configPath
-        rememberCurrentNonASCIISource()
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification,
             object: nil,
@@ -260,24 +300,25 @@ final class Helper {
         ) { [weak self] _ in
             self?.capsRemapper.reapplyIfNeeded()
         }
-        DistributedNotificationCenter.default().addObserver(
-            forName: NSNotification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String),
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            self?.rememberCurrentNonASCIISource()
-        }
     }
 
     func shutdown() {
         capsRemapper.setEnabled(false)
     }
 
+    private func layerHasActiveBinding(_ item: Item) -> Bool {
+        if let rel = item.onRelease, rel.type != .note { return true }
+        if let dbl = item.onDoubleTap, dbl.type != .note { return true }
+        if let keys = item.keys, keys.values.contains(where: { $0.type != .note }) { return true }
+        return false
+    }
+
     func configNeedsCapsRemap(_ cfg: Config?) -> Bool {
         guard let items = cfg?.items else { return false }
         for item in items where item.kind == .hold {
-            if (item.mods ?? []).contains("caps") { return true }
-            if let act = item.keys?["caps"], act.type != .note { return true }
+            if (item.mods ?? []).contains("caps") && layerHasActiveBinding(item) {
+                return true
+            }
         }
         return false
     }
@@ -418,41 +459,17 @@ final class Helper {
 
     func handleCapsProxyDown(event: CGEvent) -> Unmanaged<CGEvent>? {
         // Ignore autorepeat while Caps Lock is held down.
-        if capsHeld || swallowed.contains(Helper.capsProxyCode) {
+        if capsHeld {
             return nil
         }
         let now = CACurrentMediaTime()
         syncModifiers(modsIn(event.flags), now: now, fromFlagsEvent: false)
-
-        let curMods = heldModifierNames()
-        let canExtendLayer = !curMods.isEmpty && hasLayerContaining(Set(curMods).union(["caps"]))
-        if !curMods.isEmpty,
-           !canExtendLayer,
-           let layer = holdLayer(for: curMods),
-           let target = layer.keys?["caps"] {
-            sessionClean = false
-            lastSolo = []
-            cancelPendingSolo()
-            swallowed.insert(Helper.capsProxyCode)
-            if target.type == .note {
-                triggerCapsLock()
-                return nil
-            }
-            let title = layer.title ?? layer.id
-            run(target: target, where: title + " · CAPS")
-            return nil
-        }
-
         capsHeld = true
         syncModifiers(modsIn(event.flags), now: now, fromFlagsEvent: true)
         return nil
     }
 
     func handleCapsProxyUp(event: CGEvent) -> Unmanaged<CGEvent>? {
-        if swallowed.contains(Helper.capsProxyCode) {
-            swallowed.remove(Helper.capsProxyCode)
-            return nil
-        }
         if capsHeld {
             capsHeld = false
             syncModifiers(modsIn(event.flags), now: CACurrentMediaTime(), fromFlagsEvent: true)
@@ -521,15 +538,7 @@ final class Helper {
         let same = mods == lastSolo
         lastSolo = []
         guard fits else { return }
-        guard let layer = holdLayer(for: mods) else {
-            // Physical Caps Lock was remapped for another layer (e.g. caps+lshift
-            // or lalt+caps), so a clean solo tap still behaves like native Caps Lock.
-            if mods == ["caps"] {
-                debug("single caps without standalone layer -> native caps")
-                triggerCapsLock()
-            }
-            return
-        }
+        guard let layer = holdLayer(for: mods) else { return }
 
         let label = mods.joined(separator: "+")
         if same, startedAt - lastSoloAt <= doubleWindow(layer),
@@ -642,193 +651,101 @@ final class Helper {
         return (mods + [target.key?.uppercased() ?? "?"]).joined(separator: " ")
     }
 
-    func postKey(_ target: Action) {
-        if target.key == "caps" {
-            if (target.mods ?? []).isEmpty {
-                triggerCapsLock()
-            } else {
-                toggleCapsLockState()
-            }
-            return
+    func postMediaKey(_ keyType: Int, modifierFlags: NSEvent.ModifierFlags = []) {
+        for down in [true, false] {
+            let state = down ? 0xA : 0xB
+            let flags = NSEvent.ModifierFlags(rawValue: UInt(state << 8)).union(modifierFlags)
+            let data1 = (keyType << 16) | (state << 8)
+            guard let ev = NSEvent.otherEvent(
+                with: .systemDefined,
+                location: .zero,
+                modifierFlags: flags,
+                timestamp: 0,
+                windowNumber: 0,
+                context: nil,
+                subtype: 8,
+                data1: data1,
+                data2: -1
+            ), let cg = ev.cgEvent else { continue }
+            cg.setIntegerValueField(.eventSourceUserData, value: Helper.syntheticTag)
+            cg.post(tap: .cghidEventTap)
         }
-        guard let name = target.key, let code = keyCodes[name] else {
-            report("error", "key not found: \(target.key ?? "?")")
+    }
+
+    private func postSyntheticFlagsChanged(keyCode: CGKeyCode, flags: CGEventFlags) {
+        guard let ev = CGEvent(source: nil) else { return }
+        ev.type = .flagsChanged
+        ev.setIntegerValueField(.keyboardEventKeycode, value: Int64(keyCode))
+        ev.flags = flags
+        ev.setIntegerValueField(.eventSourceUserData, value: Helper.syntheticTag)
+        ev.post(tap: .cghidEventTap)
+    }
+
+    func postKey(_ target: Action) {
+        guard let name = target.key else {
+            report("error", "key not found: ?")
             return
         }
         var flags: CGEventFlags = []
-        func add(_ mod: String, _ flag: CGEventFlags) {
-            flags.insert(flag)
+        var nsMods: NSEvent.ModifierFlags = []
+        var modSteps: [(CGKeyCode, CGEventFlags)] = []
+        func add(_ mod: String, _ flag: CGEventFlags, _ ns: NSEvent.ModifierFlags, _ keyCode: CGKeyCode) {
+            var stepFlag = flag
             if let bit = deviceMods[mod] {
-                flags.insert(CGEventFlags(rawValue: bit))
+                stepFlag.insert(CGEventFlags(rawValue: bit))
             }
+            flags.insert(stepFlag)
+            nsMods.insert(ns)
+            modSteps.append((keyCode, stepFlag))
         }
         for mod in target.mods ?? [] {
             switch mod {
-            case "lctrl": add(mod, .maskControl)
-            case "rctrl": add(mod, .maskControl)
-            case "lalt": add(mod, .maskAlternate)
-            case "ralt": add(mod, .maskAlternate)
-            case "lshift": add(mod, .maskShift)
-            case "rshift": add(mod, .maskShift)
-            case "lcmd": add(mod, .maskCommand)
-            case "rcmd": add(mod, .maskCommand)
+            case "lctrl": add(mod, .maskControl, .control, 0x3B)
+            case "rctrl": add(mod, .maskControl, .control, 0x3E)
+            case "lalt": add(mod, .maskAlternate, .option, 0x3A)
+            case "ralt": add(mod, .maskAlternate, .option, 0x3D)
+            case "lshift": add(mod, .maskShift, .shift, 0x38)
+            case "rshift": add(mod, .maskShift, .shift, 0x3C)
+            case "lcmd": add(mod, .maskCommand, .command, 0x37)
+            case "rcmd": add(mod, .maskCommand, .command, 0x36)
             default: break
+            }
+        }
+        if let mediaType = mediaKeyTypes[name] {
+            postMediaKey(mediaType, modifierFlags: nsMods)
+            return
+        }
+        guard let code = keyCodes[name] else {
+            report("error", "key not found: \(name)")
+            return
+        }
+        var keyFlags = flags
+        if functionFlagKeys.contains(name) {
+            keyFlags.insert(.maskSecondaryFn)
+        }
+        if numericPadKeys.contains(name) {
+            keyFlags.insert(.maskNumericPad)
+        }
+        let wrapMods = !modSteps.isEmpty && held.isEmpty
+        if wrapMods {
+            var cur: CGEventFlags = []
+            for (modCode, stepFlag) in modSteps {
+                cur.insert(stepFlag)
+                postSyntheticFlagsChanged(keyCode: modCode, flags: cur)
             }
         }
         for down in [true, false] {
             guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { continue }
-            event.flags = flags
+            event.flags = keyFlags
             event.setIntegerValueField(.eventSourceUserData, value: Helper.syntheticTag)
             event.post(tap: .cghidEventTap)
         }
-    }
-
-    // MARK: Caps Lock output
-
-    // Mirrors a short native tap of Caps Lock on macOS: when the user enabled
-    // "Use the Caps Lock key to switch to and from ABC" (TISRomanSwitchState=1)
-    // and has a non-ASCII input source enabled, switch input source; otherwise
-    // toggle the Caps Lock modifier lock state via IOKit.
-    func triggerCapsLock() {
-        if isCapsInputSwitchEnabled(), hasNonASCIIInputSource() {
-            setCapsLockState(false)
-            if !postSelectPreviousInputSourceHotkey() {
-                toggleInputSourceViaTIS()
+        if wrapMods {
+            var cur = flags
+            for (modCode, stepFlag) in modSteps.reversed() {
+                cur.subtract(stepFlag)
+                postSyntheticFlagsChanged(keyCode: modCode, flags: cur)
             }
-            return
-        }
-        toggleCapsLockState()
-    }
-
-    func isCapsInputSwitchEnabled() -> Bool {
-        CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
-        if let val = CFPreferencesCopyAppValue("TISRomanSwitchState" as CFString, kCFPreferencesAnyApplication) as? NSNumber {
-            return val.intValue == 1
-        }
-        return false
-    }
-
-    private func inputSourceString(_ source: TISInputSource, _ key: CFString) -> String? {
-        guard let raw = TISGetInputSourceProperty(source, key) else { return nil }
-        return Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String
-    }
-
-    private func inputSourceBool(_ source: TISInputSource, _ key: CFString) -> Bool {
-        guard let raw = TISGetInputSourceProperty(source, key) else { return false }
-        return Unmanaged<CFBoolean>.fromOpaque(raw).takeUnretainedValue() == kCFBooleanTrue
-    }
-
-    private func isASCIILayout(_ source: TISInputSource) -> Bool {
-        let type = inputSourceString(source, kTISPropertyInputSourceType)
-        let ascii = inputSourceBool(source, kTISPropertyInputSourceIsASCIICapable)
-        return ascii && type == (kTISTypeKeyboardLayout as String)
-    }
-
-    private func enabledKeyboardSources() -> [TISInputSource] {
-        let filter: [String: Any] = [
-            kTISPropertyInputSourceCategory as String: kTISCategoryKeyboardInputSource as String,
-            kTISPropertyInputSourceIsSelectCapable as String: true,
-            kTISPropertyInputSourceIsEnabled as String: true,
-        ]
-        guard let list = TISCreateInputSourceList(filter as CFDictionary, false)?.takeRetainedValue() as? [TISInputSource] else {
-            return []
-        }
-        return list
-    }
-
-    func rememberCurrentNonASCIISource() {
-        guard let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue() else { return }
-        if !isASCIILayout(current), let id = inputSourceString(current, kTISPropertyInputSourceID) {
-            lastNonASCIISourceID = id
-        }
-    }
-
-    func hasNonASCIIInputSource() -> Bool {
-        enabledKeyboardSources().contains { !isASCIILayout($0) }
-    }
-
-    // Triggering macOS's own "Select the previous input source" symbolic hotkey
-    // (#60) lets WindowServer/HIToolbox perform the switch natively, avoiding
-    // the Sonoma/Sequoia CJK focus bug in out-of-process TISSelectInputSource.
-    func postSelectPreviousInputSourceHotkey() -> Bool {
-        let domain = "com.apple.symbolichotkeys" as CFString
-        CFPreferencesAppSynchronize(domain)
-        guard let all = CFPreferencesCopyAppValue("AppleSymbolicHotKeys" as CFString, domain) as? [String: Any],
-              let entry = all["60"] as? [String: Any],
-              let enabled = entry["enabled"] as? Bool, enabled,
-              let value = entry["value"] as? [String: Any],
-              let params = value["parameters"] as? [Any], params.count >= 3,
-              let keyCodeNum = params[1] as? NSNumber,
-              let modsNum = params[2] as? NSNumber else {
-            return false
-        }
-        let keyCode = keyCodeNum.intValue
-        if keyCode < 0 || keyCode == 65535 { return false }
-        let modMask: UInt64 = CGEventFlags.maskShift.rawValue
-            | CGEventFlags.maskControl.rawValue
-            | CGEventFlags.maskAlternate.rawValue
-            | CGEventFlags.maskCommand.rawValue
-        let flags = CGEventFlags(rawValue: modsNum.uint64Value & modMask)
-        for down in [true, false] {
-            guard let ev = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(keyCode), keyDown: down) else { continue }
-            ev.flags = flags
-            ev.setIntegerValueField(.eventSourceUserData, value: Helper.syntheticTag)
-            ev.post(tap: .cghidEventTap)
-        }
-        return true
-    }
-
-    func toggleInputSourceViaTIS() {
-        guard let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue() else { return }
-        if !isASCIILayout(current) {
-            if let id = inputSourceString(current, kTISPropertyInputSourceID) {
-                lastNonASCIISourceID = id
-            }
-            if let ascii = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue() {
-                TISSelectInputSource(ascii)
-            }
-            return
-        }
-        let sources = enabledKeyboardSources()
-        if let wanted = lastNonASCIISourceID,
-           let hit = sources.first(where: { inputSourceString($0, kTISPropertyInputSourceID) == wanted }) {
-            TISSelectInputSource(hit)
-            return
-        }
-        if let first = sources.first(where: { !isASCIILayout($0) }) {
-            TISSelectInputSource(first)
-        }
-    }
-
-    private func withHIDConnect(_ body: (io_connect_t) -> Void) {
-        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(kIOHIDSystemClass))
-        guard service != 0 else { return }
-        defer { IOObjectRelease(service) }
-        var connect: io_connect_t = 0
-        guard IOServiceOpen(service, mach_task_self_, UInt32(kIOHIDParamConnectType), &connect) == KERN_SUCCESS else {
-            return
-        }
-        defer { IOServiceClose(connect) }
-        body(connect)
-    }
-
-    func setCapsLockState(_ on: Bool) {
-        withHIDConnect { connect in
-            var state = false
-            if IOHIDGetModifierLockState(connect, Int32(kIOHIDCapsLockState), &state) == KERN_SUCCESS,
-               state != on {
-                _ = IOHIDSetModifierLockState(connect, Int32(kIOHIDCapsLockState), on)
-            }
-        }
-    }
-
-    func toggleCapsLockState() {
-        withHIDConnect { connect in
-            var state = false
-            guard IOHIDGetModifierLockState(connect, Int32(kIOHIDCapsLockState), &state) == KERN_SUCCESS else {
-                return
-            }
-            _ = IOHIDSetModifierLockState(connect, Int32(kIOHIDCapsLockState), !state)
         }
     }
 
